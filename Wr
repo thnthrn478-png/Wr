@@ -1,0 +1,242 @@
+-- โหลด Library Rayfield จากลิงก์ของคุณ
+local Rayfield = loadstring(game:HttpGet("https://raw.githubusercontent.com/thnthrn478-png/Mk/refs/heads/main/Mk"))()
+
+-- สร้างหน้าต่างหลัก
+local Window = Rayfield:CreateWindow({
+   Name = "Rayfield Script Hub",
+   LoadingTitle = "กำลังโหลดระบบ...",
+   LoadingSubtitle = "โดย AI Collaborator",
+   ConfigurationSaving = {
+      Enabled = false,
+      FolderName = nil,
+      FileName = "RayfieldHub"
+   },
+   KeySystem = false,
+})
+
+-- สร้างแท็บ (Tab)
+local MainTab = Window:CreateTab("หน้าหลัก", 4483362458)
+
+-- ตัวแปรระบบทั่วไป
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
+local ProximityPromptService = game:GetService("ProximityPromptService")
+local LocalPlayer = Players.LocalPlayer
+
+-- ==================== ระบบบิน (Fly) ====================
+local flying = false
+local flySpeed = 50
+local bodyGyro, bodyVelocity
+
+local function startFly()
+   local character = LocalPlayer.Character
+   if not character or not character:FindFirstChild("HumanoidRootPart") then return end
+   local humanoidRootPart = character.HumanoidRootPart
+   local humanoid = character:FindFirstChildOfClass("Humanoid")
+   
+   if humanoid then humanoid.PlatformStand = true end
+
+   bodyGyro = Instance.new("BodyGyro")
+   bodyGyro.P = 9e4
+   bodyGyro.maxTorque = Vector3.new(9e4, 9e4, 9e4)
+   bodyGyro.cframe = humanoidRootPart.CFrame
+   bodyGyro.Parent = humanoidRootPart
+
+   bodyVelocity = Instance.new("BodyVelocity")
+   bodyVelocity.velocity = Vector3.new(0, 0, 0)
+   bodyVelocity.maxForce = Vector3.new(9e4, 9e4, 9e4)
+   bodyVelocity.Parent = humanoidRootPart
+
+   flying = true
+
+   task.spawn(function()
+      while flying and character and character.Parent do
+         local camera = workspace.CurrentCamera
+         local moveDirection = Vector3.new(0, 0, 0)
+         
+         if UserInputService:IsKeyDown(Enum.KeyCode.W) then moveDirection = moveDirection + camera.CFrame.LookVector end
+         if UserInputService:IsKeyDown(Enum.KeyCode.S) then moveDirection = moveDirection - camera.CFrame.LookVector end
+         if UserInputService:IsKeyDown(Enum.KeyCode.A) then moveDirection = moveDirection - camera.CFrame.RightVector end
+         if UserInputService:IsKeyDown(Enum.KeyCode.D) then moveDirection = moveDirection + camera.CFrame.RightVector end
+
+         bodyVelocity.velocity = moveDirection * flySpeed
+         bodyGyro.cframe = camera.CFrame
+         RunService.RenderStepped:Wait()
+      end
+   end)
+end
+
+local function stopFly()
+   flying = false
+   local character = LocalPlayer.Character
+   if character then
+      local humanoid = character:FindFirstChildOfClass("Humanoid")
+      if humanoid then humanoid.PlatformStand = false end
+   end
+
+   if bodyGyro then bodyGyro:Destroy() end
+   if bodyVelocity then bodyVelocity:Destroy() end
+end
+
+-- ==================== ระบบ ESP (มองผู้เล่น + ระยะทาง) ====================
+local espEnabled = false
+local espConnections = {}
+
+local function createESP(player)
+   if player == LocalPlayer then return end
+
+   local function removeESP()
+      if espConnections[player] then
+         if espConnections[player].billboard then
+            espConnections[player].billboard:Destroy()
+         end
+         if espConnections[player].connection then
+            espConnections[player].connection:Disconnect()
+         end
+         espConnections[player] = nil
+      end
+   end
+
+   removeESP()
+
+   local billboard = Instance.new("BillboardGui")
+   billboard.Name = "PlayerESP"
+   billboard.AlwaysOnTop = true
+   billboard.Size = UDim2.new(0, 200, 0, 50)
+   billboard.StudsOffset = Vector3.new(0, 3, 0)
+
+   local textLabel = Instance.new("TextLabel")
+   textLabel.Name = "ESPText"
+   textLabel.Size = UDim2.new(1, 0, 1, 0)
+   textLabel.BackgroundTransparency = 1
+   textLabel.TextColor3 = Color3.fromRGB(255, 255, 255)
+   textLabel.TextStrokeTransparency = 0
+   textLabel.TextStrokeColor3 = Color3.fromRGB(0, 0, 0)
+   textLabel.TextSize = 14
+   textLabel.Font = Enum.Font.SourceSansBold
+   textLabel.Parent = billboard
+
+   local connection = RunService.RenderStepped:Connect(function()
+      if not espEnabled then
+         billboard.Enabled = false
+         return
+      end
+
+      local char = player.Character
+      local localChar = LocalPlayer.Character
+
+      if char and char:FindFirstChild("HumanoidRootPart") and localChar and localChar:FindFirstChild("HumanoidRootPart") then
+         local rootPart = char.HumanoidRootPart
+         local localRootPart = localChar.HumanoidRootPart
+
+         local distance = math.floor((rootPart.Position - localRootPart.Position).Magnitude)
+
+         textLabel.Text = string.format("%s\n[%d เมตร]", player.Name, distance)
+         
+         if not billboard.Parent and char:FindFirstChild("Head") then
+            billboard.Parent = char.Head
+         end
+         billboard.Enabled = true
+      else
+         billboard.Enabled = false
+      end
+   end)
+
+   espConnections[player] = {billboard = billboard, connection = connection}
+end
+
+for _, player in ipairs(Players:GetPlayers()) do
+   createESP(player)
+end
+
+Players.PlayerAdded:Connect(createESP)
+Players.PlayerRemoving:Connect(function(player)
+   if espConnections[player] then
+      if espConnections[player].billboard then espConnections[player].billboard:Destroy() end
+      if espConnections[player].connection then espConnections[player].connection:Disconnect() end
+      espConnections[player] = nil
+   end
+end)
+
+-- ==================== ระบบกดเก็บของทันที (Instant Prompt) ====================
+local instantPromptEnabled = false
+local promptConnection = nil
+
+local function toggleInstantPrompt(state)
+   instantPromptEnabled = state
+   if instantPromptEnabled then
+      -- ปรับเปลี่ยน Prompt ทั้งหมดที่มีอยู่ตอนนี้ให้เป็น 0 วินาที
+      for _, v in ipairs(workspace:GetDescendants()) do
+         if v:IsA("ProximityPrompt") then
+            v.HoldDuration = 0
+         end
+      end
+      -- ดักจับ Prompt ใหม่ๆ ที่ถูกสร้างขึ้นมาทีหลัง
+      promptConnection = ProximityPromptService.PromptAdded:Connect(function(prompt)
+         if instantPromptEnabled then
+            prompt.HoldDuration = 0
+         end
+      end)
+   else
+      if promptConnection then
+         promptConnection:Disconnect()
+         promptConnection = nil
+      end
+      -- หมายเหตุ: หากปิด จะไม่สามารถคืนค่า HoldDuration เดิมได้ทันทีจนกว่าจะรีเซิร์ฟเวอร์ (แนะนำให้เปิดใช้งานยาวๆ)
+   end
+end
+
+--- ==================== ส่วนสร้างเมนู UI ==================== ---
+
+MainTab:CreateSection("ระบบการบิน")
+
+MainTab:CreateToggle({
+   Name = "เปิด / ปิด การบิน",
+   CurrentValue = false,
+   Flag = "FlyToggle",
+   Callback = function(Value)
+      if Value then startFly() else stopFly() end
+   end,
+})
+
+MainTab:CreateSlider({
+   Name = "ความเร็วในการบิน",
+   Range = {10, 300},
+   Increment = 5,
+   CurrentValue = 50,
+   Flag = "FlySpeedSlider",
+   Callback = function(Value)
+      flySpeed = Value
+   end,
+})
+
+MainTab:CreateSection("ระบบมองผู้เล่น (ESP)")
+
+MainTab:CreateToggle({
+   Name = "เปิด / ปิด มองผู้เล่น + ระยะทาง",
+   CurrentValue = false,
+   Flag = "ESPToggle",
+   Callback = function(Value)
+      espEnabled = Value
+   end,
+})
+
+MainTab:CreateSection("ระบบเก็บของ")
+
+MainTab:CreateToggle({
+   Name = "กดเก็บของทันที (ไม่ต้องกดค้าง)",
+   CurrentValue = false,
+   Flag = "InstantPromptToggle",
+   Callback = function(Value)
+      toggleInstantPrompt(Value)
+   end,
+})
+
+-- แจ้งเตือนเมื่อโหลดสำเร็จ
+Rayfield:Notify({
+   Title = "สำเร็จ!",
+   Content = "โหลดสคริปต์ทั้งหมดเรียบร้อยแล้ว",
+   Duration = 5,
+   Image = 4483362458,
+})
